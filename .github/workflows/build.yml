@@ -6,30 +6,64 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
+      - name: Check permanent signing configuration
+        id: signing
+        env:
+          SIGNING_BUNDLE: ${{ secrets.BATTERYGUARD_SIGNING }}
+        run: |
+          if [ -z "$SIGNING_BUNDLE" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Set repository secret BATTERYGUARD_SIGNING before publishing APK updates."
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
+        if: steps.signing.outputs.ready == 'true'
       - uses: actions/setup-java@v4
+        if: steps.signing.outputs.ready == 'true'
         with:
           distribution: temurin
           java-version: '17'
       - name: Set up Android SDK
+        if: steps.signing.outputs.ready == 'true'
         uses: android-actions/setup-android@v4
         with:
           packages: ''
           cmdline-tools-version: 12266719
           log-accepted-android-sdk-licenses: false
-      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - if: steps.signing.outputs.ready == 'true'
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
       - uses: gradle/actions/setup-gradle@v4
+        if: steps.signing.outputs.ready == 'true'
         with:
           gradle-version: '8.9'
-      - run: gradle :app:assembleDebug --no-daemon
-      - run: cp app/build/outputs/apk/debug/app-debug.apk BatteryGuard-Multi.apk
+      - if: steps.signing.outputs.ready == 'true'
+        run: gradle :app:assembleDebug --no-daemon
+      - name: Sign APK with permanent key
+        if: steps.signing.outputs.ready == 'true'
+        env:
+          SIGNING_BUNDLE: ${{ secrets.BATTERYGUARD_SIGNING }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export KEYSTORE_PASS="${SIGNING_BUNDLE%%:*}"
+          data="${SIGNING_BUNDLE#*:}"
+          echo "::add-mask::$KEYSTORE_PASS"
+          echo "::add-mask::$data"
+          trap 'rm -f "$RUNNER_TEMP/batteryguard.p12"' EXIT
+          printf '%s' "$data" | base64 -d > "$RUNNER_TEMP/batteryguard.p12"
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$signer" sign --ks "$RUNNER_TEMP/batteryguard.p12" --ks-type PKCS12 --ks-key-alias batteryguard --ks-pass env:KEYSTORE_PASS --key-pass env:KEYSTORE_PASS --out BatteryGuard-Multi.apk app/build/outputs/apk/debug/app-debug.apk
+          "$signer" verify --verbose --print-certs BatteryGuard-Multi.apk
       - uses: actions/upload-artifact@v4
+        if: steps.signing.outputs.ready == 'true'
         with:
           name: BatteryGuard-Multi-APK
           path: BatteryGuard-Multi.apk
       - name: Publish APK
+        if: steps.signing.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="build-${GITHUB_RUN_NUMBER}"
-          gh release create "$tag" BatteryGuard-Multi.apk --title "Battery Guard Multi ($tag)" --notes "Android APK. Bluetooth hardware compatibility requires testing."
+          gh release create "$tag" BatteryGuard-Multi.apk --title "Battery Guard Multi ($tag)" --notes "Android APK signed with the permanent Battery Guard key. Previous debug-signed builds require a one-time uninstall."
