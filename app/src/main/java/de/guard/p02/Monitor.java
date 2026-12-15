@@ -1,0 +1,39 @@
+package de.guard.p02;
+import android.app.*; import android.content.*; import android.os.*; import android.bluetooth.*; import android.bluetooth.le.*; import java.util.*;
+public class Monitor extends Service {
+ static final String STOP="stop", SEARCH="search", SYNC="sync"; static final long PERIOD=15000;
+ static boolean running=false, scanning=false; static String scanStatus="";
+ static final Map<String,Integer> found=new LinkedHashMap<>();
+ static final Map<String,String> states=new HashMap<>(), diagnostics=new HashMap<>();
+ final Map<String,Session> sessions=new HashMap<>(); final Handler h=new Handler(Looper.getMainLooper());
+ BluetoothAdapter adapter; BluetoothLeScanner scanner; Store db; PowerManager.WakeLock wake;
+ public IBinder onBind(Intent i){return null;}
+ public void onCreate(){super.onCreate();db=new Store(this);BluetoothManager m=getSystemService(BluetoothManager.class);adapter=m==null?null:m.getAdapter();}
+ public int onStartCommand(Intent i,int flags,int id){String action=i==null?null:i.getAction();if(STOP.equals(action)){stopSelf();return START_NOT_STICKY;}if(!running){NotificationManager n=getSystemService(NotificationManager.class);n.createNotificationChannel(new NotificationChannel("monitor","Batterieüberwachung",NotificationManager.IMPORTANCE_LOW));startForeground(1,notification("Überwachung aktiv"));running=true;wake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"BatteryGuard:monitor");wake.setReferenceCounted(false);wake.acquire();}sync();if(SEARCH.equals(action))startScan();return START_NOT_STICKY;}
+ Notification notification(String s){PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,Monitor.class).setAction(STOP),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);return new Notification.Builder(this,"monitor").setSmallIcon(android.R.drawable.ic_lock_idle_charging).setContentTitle("Battery Guard Multi").setContentText(s).setContentIntent(open).setOngoing(true).addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,"Stoppen",stop).build()).build();}
+ void notifyState(){if(!running)return;int n=0;for(String s:states.values())if(s.startsWith("Verbunden"))n++;getSystemService(NotificationManager.class).notify(1,notification(n+" / "+sessions.size()+" verbunden"));}
+ void sync(){Map<String,String> saved=Devices.all(this);for(String mac:new ArrayList<>(sessions.keySet()))if(!saved.containsKey(mac)){sessions.remove(mac).dispose();states.remove(mac);diagnostics.remove(mac);}int i=0;for(String mac:saved.keySet())if(!sessions.containsKey(mac)){Session s=new Session(mac);sessions.put(mac,s);s.set("Warte auf Verbindung …");h.postDelayed(s.retry,800L*i++);}notifyState();}
+ final Runnable endScan=()->stopScan("Suche abgeschlossen");
+ void stopScan(String msg){if(scanning&&scanner!=null)try{scanner.stopScan(scanCallback);}catch(Exception ignored){}scanning=false;h.removeCallbacks(endScan);scanStatus=msg;}
+ void startScan(){stopScan("");found.clear();try{if(adapter==null||!adapter.isEnabled()){scanStatus="Bluetooth bitte einschalten";return;}scanner=adapter.getBluetoothLeScanner();if(scanner==null){scanStatus="Bluetooth nicht verfügbar";return;}ScanFilter f=new ScanFilter.Builder().setDeviceName("BLE-VoltageCheck").build();scanning=true;scanStatus="Suche läuft …";scanner.startScan(Collections.singletonList(f),new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),scanCallback);h.postDelayed(endScan,15000);}catch(Exception e){stopScan("Suchfehler: "+e.getClass().getSimpleName());}}
+ final ScanCallback scanCallback=new ScanCallback(){public void onScanResult(int type,ScanResult r){h.post(()->{if(scanning&&running)found.put(r.getDevice().getAddress(),r.getRssi());});}public void onScanFailed(int code){h.post(()->stopScan("Bluetooth-Suchfehler "+code));}};
+ final class Session {
+ final String mac; BluetoothGatt gatt; BluetoothGattCharacteristic voltage; boolean pending, disposed;
+ final Runnable retry=()->connect(), poll=()->read(), timeout=()->fail("Zeitüberschreitung – neuer Versuch");
+ Session(String m){mac=m;}
+ void set(String s){states.put(mac,s);notifyState();}
+ void close(){h.removeCallbacks(retry);h.removeCallbacks(poll);h.removeCallbacks(timeout);pending=false;voltage=null;if(gatt!=null){BluetoothGatt old=gatt;gatt=null;try{old.disconnect();}catch(Exception ignored){}try{old.close();}catch(Exception ignored){}}}
+ void dispose(){disposed=true;close();}
+ void fail(String s){close();if(running&&!disposed){set(s);h.postDelayed(retry,10000);}}
+ void connect(){if(!running||disposed)return;close();try{if(adapter==null||!adapter.isEnabled()){fail("Bluetooth ausgeschaltet");return;}set("Verbinde …");gatt=adapter.getRemoteDevice(mac).connectGatt(Monitor.this,false,callback,BluetoothDevice.TRANSPORT_LE);if(gatt==null){fail("Verbindung nicht möglich");return;}h.postDelayed(timeout,20000);}catch(Exception e){fail("Verbindungsfehler: "+e.getClass().getSimpleName());}}
+ final BluetoothGattCallback callback=new BluetoothGattCallback(){
+ public void onConnectionStateChange(BluetoothGatt g,int code,int state){h.post(()->{if(g!=gatt||!running||disposed)return;if(code==0&&state==BluetoothProfile.STATE_CONNECTED){h.removeCallbacks(timeout);set("Lese Gerätedienste …");try{if(!g.discoverServices()){fail("Dienstsuche fehlgeschlagen");return;}h.postDelayed(timeout,15000);}catch(Exception e){fail("Dienstsuche fehlgeschlagen");}}else if(code!=0||state==BluetoothProfile.STATE_DISCONNECTED)fail("Nicht erreichbar – neuer Versuch");});}
+ public void onServicesDiscovered(BluetoothGatt g,int code){h.post(()->{if(g!=gatt||!running||disposed)return;h.removeCallbacks(timeout);if(code!=0){fail("Dienstsuche: "+code);return;}StringBuilder d=new StringBuilder();for(BluetoothGattService s:g.getServices())for(BluetoothGattCharacteristic c:s.getCharacteristics()){d.append(s.getUuid()).append(" / ").append(c.getUuid()).append(" / ID 0x").append(Integer.toHexString(c.getInstanceId())).append('\n');if(c.getInstanceId()==Protocol.HANDLE&&(c.getProperties()&BluetoothGattCharacteristic.PROPERTY_READ)!=0)voltage=c;}diagnostics.put(mac,d.toString());if(voltage==null){fail("Spannungs-Handle 0x25 nicht gefunden");return;}read();});}
+ @Override public void onCharacteristicRead(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] value,int code){byte[] v=value==null?null:value.clone();h.post(()->received(g,c,v,code));}
+ @Override @SuppressWarnings("deprecation") public void onCharacteristicRead(BluetoothGatt g,BluetoothGattCharacteristic c,int code){byte[] v=c.getValue();byte[] copy=v==null?null:v.clone();h.post(()->received(g,c,copy,code));}
+ };
+ void read(){if(!running||disposed||gatt==null||voltage==null||pending)return;try{pending=true;if(!gatt.readCharacteristic(voltage)){fail("Spannungsabfrage fehlgeschlagen");return;}h.postDelayed(timeout,10000);}catch(Exception e){fail("Lesefehler");}}
+ void received(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] value,int code){if(g!=gatt||!pending||voltage==null||c.getInstanceId()!=voltage.getInstanceId())return;pending=false;h.removeCallbacks(timeout);int mv=code==0?Protocol.millivolts(value):-1;if(mv<0){fail("Ungültiger Messwert");return;}db.add(System.currentTimeMillis(),mv,mac);set("Verbunden");h.postDelayed(poll,PERIOD);}
+ }
+ public void onDestroy(){running=false;stopScan("");for(Session s:sessions.values())s.dispose();sessions.clear();states.clear();found.clear();h.removeCallbacksAndMessages(null);if(wake!=null&&wake.isHeld())wake.release();db.close();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+}

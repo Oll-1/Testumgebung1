@@ -1,2 +1,2 @@
 # Battery Guard Multi
-Android-App für JMP Battery-Guard P02. Mehrere BLE-Verbindungen, Spannung und getrennte lokale 24-Stunden-Verläufe. Keine Internetberechtigung. Hardware-Kompatibilität muss am Gerät getestet werden.
+Android-App für JMP P02. Mehrere Bluetooth-Geräte, eigene 24-Stunden-Verläufe. Keine Internetberechtigung. Bluetooth-Kompatibilität noch nicht am echten Gerät getestet. Ziel Android API 35, min API 26.
