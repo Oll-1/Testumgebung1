@@ -13,32 +13,30 @@ jobs:
         run: |
           if [ -z "$SIGNING_BUNDLE" ]; then
             echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Set repository secret BATTERYGUARD_SIGNING before publishing APK updates."
+            echo "::notice::No permanent signing secret. Publishing a temporary debug-signed test APK; existing installations may require uninstall."
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@v4
-        if: steps.signing.outputs.ready == 'true'
       - uses: actions/setup-java@v4
-        if: steps.signing.outputs.ready == 'true'
         with:
           distribution: temurin
           java-version: '17'
       - name: Set up Android SDK
-        if: steps.signing.outputs.ready == 'true'
         uses: android-actions/setup-android@v4
         with:
           packages: ''
           cmdline-tools-version: 12266719
           log-accepted-android-sdk-licenses: false
-      - if: steps.signing.outputs.ready == 'true'
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
       - uses: gradle/actions/setup-gradle@v4
-        if: steps.signing.outputs.ready == 'true'
         with:
           gradle-version: '8.9'
-      - if: steps.signing.outputs.ready == 'true'
-        run: gradle :app:assembleDebug --no-daemon
+      - name: Test P02 protocol decoder
+        run: |
+          javac -d "$RUNNER_TEMP/protocol-tests" app/src/main/java/de/guard/p02/Protocol.java tests/ProtocolTest.java
+          java -cp "$RUNNER_TEMP/protocol-tests" de.guard.p02.ProtocolTest
+      - run: gradle :app:assembleDebug --no-daemon
       - name: Sign APK with permanent key
         if: steps.signing.outputs.ready == 'true'
         env:
@@ -55,15 +53,18 @@ jobs:
           signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           "$signer" sign --ks "$RUNNER_TEMP/batteryguard.p12" --ks-type PKCS12 --ks-key-alias batteryguard --ks-pass env:KEYSTORE_PASS --key-pass env:KEYSTORE_PASS --out BatteryGuard-Multi.apk app/build/outputs/apk/debug/app-debug.apk
           "$signer" verify --verbose --print-certs BatteryGuard-Multi.apk
+      - name: Prepare temporary test APK if no signing secret
+        if: steps.signing.outputs.ready != 'true'
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk BatteryGuard-Multi.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs BatteryGuard-Multi.apk
       - uses: actions/upload-artifact@v4
-        if: steps.signing.outputs.ready == 'true'
         with:
           name: BatteryGuard-Multi-APK
           path: BatteryGuard-Multi.apk
       - name: Publish APK
-        if: steps.signing.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="build-${GITHUB_RUN_NUMBER}"
-          gh release create "$tag" BatteryGuard-Multi.apk --title "Battery Guard Multi ($tag)" --notes "Android APK signed with the permanent Battery Guard key. Previous debug-signed builds require a one-time uninstall."
+          gh release create "$tag" BatteryGuard-Multi.apk --title "Battery Guard Multi ($tag)" --notes "Version 2.4: P02 20-byte notification decoder. If no permanent signing secret is configured, this is a temporary debug-signed APK and updating an earlier installation may require uninstall."

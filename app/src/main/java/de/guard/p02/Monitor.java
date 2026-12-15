@@ -56,7 +56,7 @@ public class Monitor extends Service {
    }
   }
   diagnostics.put(mac,report.toString());voltage=chosen!=null?chosen:exact;
-  if(voltage!=null){probing=false;read();return;}
+  if(voltage!=null){probing=false;if(isPrimary()&&(voltage.c.getProperties()&BluetoothGattCharacteristic.PROPERTY_READ)==0)subscribe();else read();return;}
   probing=true;set("Suche Spannungs-Datenkanal …");nextProbe();
  }
  void append(String s){report.append(s).append('\n');diagnostics.put(mac,report.toString());}
@@ -66,17 +66,17 @@ public class Monitor extends Service {
  void fallback(String reason){append(reason);if(!selected.isEmpty()){fail("Gewählter Kanal nicht lesbar");return;}voltage=null;pending=false;subscribed=false;subscribing=false;probing=true;set("Suche alternative Datenkanäle …");nextProbe();}
  void read(){if(!running||disposed||gatt==null||voltage==null||pending||subscribed||subscribing)return;try{current=voltage;pending=true;if(!current.start()){pending=false;if(isPrimary()){subscribe();return;}fallback("Spannungsabfrage konnte nicht gestartet werden");return;}h.postDelayed(timeout,10000);}catch(Exception e){pending=false;if(isPrimary())subscribe();else fallback("Lesefehler "+e.getClass().getSimpleName());}}
  void subscribe(){if(!isPrimary())return;try{BluetoothGattCharacteristic c=voltage.c;int props=c.getProperties();cccd=c.getDescriptor(cccdId);if(cccd==null||((props&(BluetoothGattCharacteristic.PROPERTY_NOTIFY|BluetoothGattCharacteristic.PROPERTY_INDICATE))==0)){fallback("2A53: kein lesbarer Wert und kein Notify/Indicate-Kanal");return;}if(!gatt.setCharacteristicNotification(c,true)){fallback("2A53: lokale Benachrichtigung nicht aktivierbar");return;}byte[] v=(props&BluetoothGattCharacteristic.PROPERTY_NOTIFY)!=0?BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE:BluetoothGattDescriptor.ENABLE_INDICATION_VALUE;subscribing=true;boolean ok;if(Build.VERSION.SDK_INT>=33)ok=gatt.writeDescriptor(cccd,v)==BluetoothStatusCodes.SUCCESS;else{cccd.setValue(v);ok=gatt.writeDescriptor(cccd);}if(!ok){subscribing=false;fallback("2A53: CCCD nicht beschreibbar");return;}append("2A53: Benachrichtigungen aktiviert");h.postDelayed(timeout,10000);}catch(Exception e){subscribing=false;fallback("Notify Fehler "+e.getClass().getSimpleName());}}
- void notified(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] v){if(g!=gatt||!subscribed||voltage==null||!voltage.c.getUuid().equals(c.getUuid())||!isPrimary())return;int mv=Protocol.millivolts(v);if(mv<0){append("2A53 Notify ungültig: "+hex(v));return;}h.removeCallbacks(timeout);h.postDelayed(timeout,45000);long now=System.currentTimeMillis();if(now-lastStored>=PERIOD||lastStored==0){db.add(now,mv,mac);lastStored=now;}set("Verbunden · Live");}
+ void notified(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] v){if(g!=gatt||!subscribed||voltage==null||!voltage.c.getUuid().equals(c.getUuid())||!isPrimary())return;int mv=Protocol.millivolts(v);if(mv<0){if(report.length()<16000)append("2A53 Notify ungültig: "+hex(v));return;}if(report.indexOf("2A53 Notify gültig:")<0)append("2A53 Notify gültig: "+hex(v)+" = "+mv+" mV");h.removeCallbacks(timeout);h.postDelayed(timeout,45000);long now=System.currentTimeMillis();if(now-lastStored>=PERIOD||lastStored==0){db.add(now,mv,mac);lastStored=now;}set("Verbunden · Live");}
 
  void received(BluetoothGatt g,BluetoothGattCharacteristic c,BluetoothGattDescriptor d,byte[] value,int code){
   if(g!=gatt||!pending||current==null||!current.c.getUuid().equals(c.getUuid())||current.c.getInstanceId()!=c.getInstanceId()||(current.d==null?d!=null:d==null||!current.d.getUuid().equals(d.getUuid())))return;
   Entry e=current;pending=false;h.removeCallbacks(timeout);
   int mv=code==0?Protocol.millivolts(value):-1;
   if(probing){append(e.label()+" : "+(code==0?hex(value):"Fehler "+code));
-   if(code==0&&value!=null&&value.length==5&&mv>=3000&&mv<=35000){String candidate=String.format(Locale.GERMANY,"%.3f V? · %s",mv/1000.0,e.label());candidates.get(mac).put(e.key,candidate);append("  Kandidat: "+candidate);}
+   if(code==0&&mv>=3000&&mv<=35000){String candidate=String.format(Locale.GERMANY,"%.3f V? · %s",mv/1000.0,e.label());candidates.get(mac).put(e.key,candidate);append("  Kandidat: "+candidate);}
    h.post(()->nextProbe());return;
   }
-  if(mv<0||value==null||value.length!=5){
+  if(mv<0){
    append("Spannungsabfrage: "+hex(value)+" / Status "+code);
    if(isPrimary()){subscribe();return;}
    if(selected.isEmpty()){fallback("Kein gültiger Messwert");return;}

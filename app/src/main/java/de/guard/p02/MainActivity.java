@@ -14,7 +14,7 @@ public class MainActivity extends Activity {
  Button button(String s){Button b=new Button(this);b.setAllCaps(false);b.setText(s);return b;}
  public void onCreate(Bundle b){super.onCreate(b);db=new Store(this);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);ScrollView sc=new ScrollView(this);sc.setFillViewport(true);sc.setBackgroundColor(BG);root=column();pad(root,18);sc.addView(root);setContentView(sc);
  if(Build.VERSION.SDK_INT>=35)sc.setOnApplyWindowInsetsListener((v,in)->{android.graphics.Insets a=in.getInsets(WindowInsets.Type.systemBars());v.setPadding(a.left,a.top,a.right,a.bottom);return in;});
- TextView title=text("BATTERY GUARD",24,FG);title.setTypeface(null,Typeface.BOLD);root.addView(title);summary=text("P02 / Multi 2.3",14,MUTED);root.addView(summary);space(root,12);
+ TextView title=text("BATTERY GUARD",24,FG);title.setTypeface(null,Typeface.BOLD);root.addView(title);summary=text("P02 / Multi 2.4",14,MUTED);root.addView(summary);space(root,12);
  Button add=button("+ Battery-Guard hinzufügen");add.setOnClickListener(v->request(Monitor.SEARCH));root.addView(add);
  searchStatus=text("",13,MUTED);root.addView(searchStatus);results=column();root.addView(results);start=button("Überwachung starten");start.setOnClickListener(v->{if(Monitor.running)stopService(new Intent(this,Monitor.class));else request(Monitor.SYNC);});root.addView(start);space(root,12);cards=column();root.addView(cards);
  root.addView(text("Messung alle 15 Sekunden je Gerät. Verlauf lokal, maximal 24 Stunden. Lücken bei fehlender Verbindung. Die App importiert keine alten Messungen aus dem Sensor.",13,MUTED));refresh();}
