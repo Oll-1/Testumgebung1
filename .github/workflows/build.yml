@@ -32,4 +32,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="build-${GITHUB_RUN_NUMBER}"
-          gh release create "$tag" BatteryGuard-Multi.apk --title "Battery Guard Multi 2.0 ($tag)" --notes "Android APK. Bluetooth hardware compatibility requires testing."
+          gh release create "$tag" BatteryGuard-Multi.apk --title "Battery Guard Multi ($tag)" --notes "Android APK. Bluetooth hardware compatibility requires testing."
