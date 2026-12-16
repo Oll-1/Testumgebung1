@@ -67,4 +67,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="build-${GITHUB_RUN_NUMBER}"
-          gh release create "$tag" BatteryGuard-Multi.apk --title "Battery Guard Multi ($tag)" --notes "Version 2.4: P02 20-byte notification decoder. If no permanent signing secret is configured, this is a temporary debug-signed APK and updating an earlier installation may require uninstall."
+          gh release create "$tag" BatteryGuard-Multi.apk --title "Battery Guard Multi ($tag)" --notes "Version 2.5: compact expandable device cards and hamburger menu; P02 decoder unchanged. If no permanent signing secret is configured, this is a temporary debug-signed APK and updating an earlier installation may require uninstall."
